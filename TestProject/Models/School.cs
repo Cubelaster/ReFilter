@@ -1,11 +1,9 @@
 ﻿using System;
 using System.Collections.Generic;
 using ReFilter.Attributes;
-using TestProject.FilterBuilders;
 
 namespace TestProject.Models
 {
-    [ReFilterBuilder(typeof(SchoolFilterBuilder))]
     class School
     {
         public int Id { get; set; }
@@ -15,6 +13,7 @@ namespace TestProject.Models
         [ReFilterProperty]
         public string Address { get; set; }
 
+        [ReFilterProperty(HasSpecialSearch = true)]
         public Country Country { get; set; }
 
         public List<string> Contacts { get; set; }

@@ -58,7 +58,9 @@ namespace ReFilter.ReFilterExpressionBuilder
 
         private List<Expression> BuildNavigationExpression<T>(Expression parameter, PropertyFilterConfig propertyFilterConfig)
         {
-            PropertyInfo childProperty = GetChildProperty(parameter, propertyFilterConfig);
+            PropertyInfo childProperty = GetChildProperty(parameter, propertyFilterConfig)
+                ?? throw new InvalidOperationException(
+                    $"Property '{propertyFilterConfig.PropertyName}' was not found on {parameter.Type.Name}. Dotted names (\"Country.Name\") only work on HasSpecialFilter properties; mark filter-only properties with [ReFilterProperty(Ignore = true)].");
 
             if (propertyFilterConfig.IsEmptinessFilter())
             {

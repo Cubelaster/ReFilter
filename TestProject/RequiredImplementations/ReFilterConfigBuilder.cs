@@ -1,8 +1,10 @@
 ﻿using System;
 using ReFilter.ReFilterBuilder;
 using ReFilter.ReFilterTypeMatcher;
+using ReFilter.ReSearchBuilder;
 using TestProject.FilterBuilders;
 using TestProject.Models;
+using TestProject.SearchBuilders;
 using TestProject.Models.FilterRequests;
 
 namespace TestProject.RequiredImplementations
@@ -33,6 +35,19 @@ namespace TestProject.RequiredImplementations
             {
                 case Type schoolType when schoolType == typeof(School):
                     return (IReFilterBuilder<T>)new SchoolFilterBuilder();
+                default:
+                    return null;
+            }
+        }
+
+        public IReSearchBuilder<T> GetMatchingSearchBuilder<T>() where T : class, new()
+        {
+            switch (typeof(T))
+            {
+                case Type schoolType when schoolType == typeof(School):
+                    return (IReSearchBuilder<T>)new SchoolSearchBuilder<School>();
+                case Type collegeType when collegeType == typeof(College):
+                    return (IReSearchBuilder<T>)new SchoolSearchBuilder<College>();
                 default:
                     return null;
             }
