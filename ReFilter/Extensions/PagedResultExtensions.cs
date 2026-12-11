@@ -7,6 +7,13 @@ namespace ReFilter.Extensions
 {
     public static class PagedResultExtensions
     {
+        public static PagedResult<T> ApplyReturnOptions<T>(this PagedResult<T> pagedResult, PagedRequest pagedRequest) where T : class, new()
+        {
+            pagedResult.Results = pagedRequest.ReturnResults ? pagedResult.ResultQuery.ToList() : new List<T>();
+            pagedResult.ResultQuery = pagedRequest.ReturnQuery ? pagedResult.ResultQuery : null;
+            return pagedResult;
+        }
+
         public static PagedResult<U> TransformResult<U, T>(this PagedResult<T> pagedResult, Func<List<T>, List<U>> mapFunction) where T : new() where U : new()
         {
             var newPagedResult = new PagedResult<U>

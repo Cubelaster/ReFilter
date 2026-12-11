@@ -15,6 +15,92 @@ namespace TestProject.Tests
     [TestFixture]
     class SchoolServiceTest
     {
+        #region Expected rows
+
+        // Expected rows per test case, written directly against the test data (independent of ReFilter)
+        private static readonly DateOnly ValidOnSingle = new(1916, 5, 5);
+
+        private static readonly Dictionary<string, Func<School, bool>> ExpectedRows = new()
+        {
+            ["Mapped: No Filters"] = _ => true,
+            ["Mapped: Filter by Address with no Property Filter Config"] = s => s.Address == "School Address 1",
+            ["Mapped: Filter by Name(Equals)"] = s => s.Name == "10",
+            ["Mapped: Filter by Name(Equals) and Address(Equals)"] = s => s.Name == "10" && s.Address == "10",
+            ["Mapped: Filter by IsActive"] = s => s.IsActive,
+            ["Mapped: Filter by Name(Contains) and Address(Contains)"] = s => s.Name.Contains("10") && s.Address.Contains("10"),
+            ["Mapped: Filter by Name(Not Equal)"] = s => s.Name != "10",
+            ["Mapped: Filter by Name(Not Contains)"] = s => !s.Name.Contains("10"),
+            ["Mapped: Filter by Name(Not Starts With 10)"] = s => !s.Name.StartsWith("10"),
+            ["Mapped: Filter by Name(Not Ends With 10)"] = s => !s.Name.EndsWith("10"),
+            ["Mapped: Filter by Id(Greater Than)"] = s => s.Id > 10,
+            ["Mapped: Filter by Id(Less Than)"] = s => s.Id < 10,
+            ["Mapped: Range Filter by IdRange(BetweenInclusive)"] = s => s.IdRange >= 1 && s.IdRange <= 1,
+            ["Mapped: Range Filter by Age(Between Exclusive)"] = s => s.Age > 200 && s.Age < 400,
+            ["Mapped: Range Filter by Age(Between Exclusive No Low)"] = s => s.Age < 400,
+            ["Mapped: Range Filter by Age(GreaterThen Low Only)"] = s => s.Age > 400,
+            ["Mapped: Range Filter by Age(LessThan Low Only)"] = s => s.Age < 200,
+            ["Mapped: Range Filter by FoundingDate(GreaterThan Low Only)"] = s => s.FoundingDate > new DateTime(1904, 2, 2),
+            ["Mapped: Range Filter by FoundingDate(Equals Low Only)"] = s => s.FoundingDate == new DateTime(1904, 2, 2),
+            ["Mapped: Range Filter by FoundingDate(LessThan Low Only)"] = s => s.FoundingDate < new DateTime(1904, 2, 3),
+            ["Mapped: Range Filter by ValidOn(LessThan Low Only)"] = s => s.ValidOn < new DateOnly(1904, 2, 3),
+            ["Mapped: Range Filter by ValidOnSingle(Exact)"] = s => s.ValidOnSingle == ValidOnSingle,
+            ["Mapped: Range Filter by ValidOnSingle(LessThan)"] = s => s.ValidOnSingle < ValidOnSingle,
+            ["Mapped: Range Filter by ValidOnSingle(GreaterThan)"] = s => s.ValidOnSingle > ValidOnSingle,
+            ["Mapped: Range Filter by ValidOnSingle(Or => LessThan + GreaterThan)"] = s => s.ValidOnSingle != ValidOnSingle,
+            ["Mapped: Range Filter by ValidOnSingle(And => LessThan + GreaterThan)"] = _ => false,
+            // StudentNamesFilter matches school Name (case-sensitive Contains)
+            ["Mapped: Special Filter on StudentName, No Result (And clause)"] = s => s.Name.Contains("SchoolName"),
+            ["Mapped: Special Filter on StudentName, Match All (And clause)"] = s => s.Name.Contains("School Name"),
+            ["Mapped: Special Filter on StudentName, regular on ValidOnSingle (And clause)"] = s => s.Name.Contains("School Name") && s.ValidOnSingle == ValidOnSingle,
+            ["Mapped: Special Filter on StudentName, regular on ValidOnSingle (Or clause)"] = s => s.Name.Contains("School Name") || s.ValidOnSingle == ValidOnSingle,
+            ["Country.Alpha2Code: Equals"] = s => s.Country.Alpha2Code == "Alpha2Code 1",
+            ["Country.Alpha2Code: Contains"] = s => s.Country.Alpha2Code.Contains("1"),
+            ["Country.Alpha2Code: StartsWith"] = s => s.Country.Alpha2Code.StartsWith("Alpha2Code 1"),
+            ["Country.Alpha2Code: NotContains"] = s => !s.Country.Alpha2Code.Contains("1"),
+            ["Country.Alpha2Code: NotEqual"] = s => s.Country.Alpha2Code != "Alpha2Code 1",
+            ["Mapped: Filter by Address with no Property Filter Config (OR)"] = s => s.Address == "School Address 1" || s.ValidOnSingle == ValidOnSingle,
+            ["Mapped: Filter by Address with no Property Filter Config (AND)"] = s => s.Address == "School Address 1" && s.ValidOnSingle == ValidOnSingle,
+            ["TestCasesFilter: List of PagedRequests using OR and different properties"] = s => s.Address == "School Address 1" || s.ValidOnSingle == ValidOnSingle,
+            ["Advanced: Filter by PFC Name(Contains 10)"] = s => s.Name.Contains("10"),
+        };
+
+        // Expected order per sort test case; CountrySorter sorts by Country.Alpha2Code, then Address
+        private static readonly Dictionary<string, Func<IEnumerable<School>, IEnumerable<School>>> ExpectedOrder = new()
+        {
+            ["Sort by Name"] = s => s.OrderBy(e => e.Name),
+            ["Sort by Special Desc"] = s => s.OrderByDescending(e => e.Country.Alpha2Code).ThenByDescending(e => e.Address),
+            ["Sort by Special Asc"] = s => s.OrderBy(e => e.Country.Alpha2Code).ThenBy(e => e.Address),
+            ["Sort by Multiple"] = s => s.OrderByDescending(e => e.Name).ThenBy(e => e.Address),
+        };
+
+        private static string TestName => TestContext.CurrentContext.Test.Name;
+
+        private static bool ContainsIgnoreCase(string value, string query) => value != null && value.Contains(query, StringComparison.OrdinalIgnoreCase);
+
+        // SearchQuery matches any [ReFilterProperty] string on School, Building or Certificates
+        private static bool SearchMatches(School s, string query) =>
+            ContainsIgnoreCase(s.Name, query)
+            || ContainsIgnoreCase(s.Address, query)
+            || ContainsIgnoreCase(s.Building?.Name, query)
+            || ContainsIgnoreCase(s.Building?.Orientation, query)
+            || ContainsIgnoreCase(s.Building?.BuiltBy, query)
+            || (s.Certificates ?? new List<Certificate>()).Any(c => ContainsIgnoreCase(c.Name, query) || ContainsIgnoreCase(c.Publisher, query) || ContainsIgnoreCase(c.Mark, query));
+
+        // RowCount must equal the expected match count; returned rows must be distinct expected matches,
+        // as many as fit on the first page (pageSize null = unpaginated, all matches)
+        private static void AssertRows(IEnumerable<int> ids, int rowCount, Func<School, bool> expected, int? pageSize)
+        {
+            var expectedIds = SchoolServiceTestData.Schools.Where(expected).Select(e => e.Id).ToList();
+            var actualIds = ids.ToList();
+
+            Assert.That(rowCount, Is.EqualTo(expectedIds.Count), "RowCount");
+            Assert.That(actualIds, Is.Unique, "Duplicate rows");
+            Assert.That(actualIds, Is.SubsetOf(expectedIds), "Rows that should not match");
+            Assert.That(actualIds, Has.Count.EqualTo(pageSize.HasValue ? Math.Min(pageSize.Value, expectedIds.Count) : expectedIds.Count), "Returned row count");
+        }
+
+        #endregion Expected rows
+
         public static IEnumerable<TestCaseData> TestCases
         {
             get
@@ -629,6 +715,7 @@ namespace TestProject.Tests
 
             Assert.IsTrue(type == typeof(SchoolViewModel));
             //Assert.IsTrue(result.Results.TrueForAll(s => s.Name == $"{s.FirstName} {s.LastName}"));
+            AssertRows(result.Results.Select(e => e.Id), result.RowCount, ExpectedRows[TestName], request.PageSize);
 
             return result.RowCount;
         }
@@ -659,6 +746,22 @@ namespace TestProject.Tests
 
             Assert.IsTrue(type == typeof(SchoolViewModel));
             //Assert.IsTrue(result.Results.TrueForAll(s => s.Name == $"{s.FirstName} {s.LastName}"));
+            // GetBySearchQuery without applyPagination returns every match
+            AssertRows(result.Results.Select(e => e.Id), result.RowCount, s => SearchMatches(s, request.SearchQuery), pageSize: null);
+
+            return result.RowCount;
+        }
+
+        // Search-only requests through GetPaged must match GetBySearchQuery
+        [Test]
+        [TestCaseSource(nameof(TestCasesSearch))]
+        [Parallelizable(ParallelScope.All)]
+        public async Task<int> SearchOnlyGetPagedTests(BasePagedRequest request)
+        {
+            var unitUnderTest = new SchoolService(SchoolServiceTestData.Schools);
+            var result = await unitUnderTest.GetPaged(request);
+
+            AssertRows(result.Results.Select(e => e.Id), result.RowCount, s => SearchMatches(s, request.SearchQuery), request.PageSize);
 
             return result.RowCount;
         }
@@ -683,6 +786,9 @@ namespace TestProject.Tests
                 Assert.IsTrue(result.Results.First().Name.Contains("1"));
             }
 
+            var expectedPage = ExpectedOrder[TestName](SchoolServiceTestData.Schools).Take(request.PageSize).Select(e => e.Id);
+            Assert.That(result.Results.Select(e => e.Id), Is.EqualTo(expectedPage));
+
             return result.RowCount;
         }
 
@@ -694,6 +800,8 @@ namespace TestProject.Tests
             var unitUnderTest = new SchoolService(SchoolServiceTestData.Schools);
             var result = await unitUnderTest.GetPaged(request);
 
+            AssertRows(result.Results.Select(e => e.Id), result.RowCount, ExpectedRows[TestName], request.PageSize);
+
             return result.RowCount;
         }
 
@@ -704,6 +812,8 @@ namespace TestProject.Tests
         {
             var unitUnderTest = new SchoolService(SchoolServiceTestData.Schools);
             var result = await unitUnderTest.GetPaged(request);
+
+            AssertRows(result.Results.Select(e => e.Id), result.RowCount, ExpectedRows[TestName], request.PageSize);
 
             return result.RowCount;
         }
