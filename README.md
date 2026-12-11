@@ -3,7 +3,7 @@
 ## A Package supporting Filtering, Sorting and Pagination
 
 This package is designed to facilitate both basic and advanced filtering, sorting, and pagination for queryable entities, including lists, arrays, and IQueryable  
-It targets **.NET 9** and is meant to be used with EntityFramework and CodeFirst approach, although it will work with all other approaches as well.  
+It targets **.NET 10** and is meant to be used with EntityFramework and CodeFirst approach, although it will work with all other approaches as well.  
 Filtering and sorting support simple property based scenarios or advanced override scenarios.  
 Search feature uses attributes to determine which properties to do a search against and builds a ready to use OR predicate.  
 
