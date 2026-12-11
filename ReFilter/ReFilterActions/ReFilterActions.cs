@@ -412,33 +412,26 @@ namespace ReFilter.ReFilterActions
         /// </summary>
         /// <typeparam name="T">Entity type</typeparam>
         /// <param name="query">Query to search</param>
-        /// <param name="pagedRequest">Request carrying SearchQuery, sorts and paging</param>
+        /// <param name="pagedRequest">Request carrying SearchQuery, sorts and paging; ReturnQuery/ReturnResults pick what is returned, as in GetPaged</param>
         /// <param name="applyPagination">Apply PageIndex/PageSize; when false, PageIndex in the result is 0</param>
-        /// <param name="returnQueryOnly">Leave Results empty and don't execute the query</param>
-        /// <param name="returnResultsOnly">Set ResultQuery to null</param>
         /// <returns>Search result</returns>
-        public async Task<PagedResult<T>> GetBySearchQuery<T>(IQueryable<T> query, BasePagedRequest pagedRequest,
-            bool applyPagination = false, bool returnQueryOnly = false, bool returnResultsOnly = false) where T : class, new()
+        public async Task<PagedResult<T>> GetBySearchQuery<T>(IQueryable<T> query, PagedRequest pagedRequest, bool applyPagination = false) where T : class, new()
         {
             var result = SortNarrowAndSearch(query, pagedRequest, applyPagination);
-            result.Results = returnQueryOnly ? new List<T>() : await Task.FromResult(result.ResultQuery.ToList());
-            result.ResultQuery = returnResultsOnly ? null : result.ResultQuery;
-            return result;
+            return await Task.FromResult(result.ApplyReturnOptions(pagedRequest));
         }
 
         /// <summary>
-        /// returnQueryOnly/returnResultsOnly don't apply here: the mapped result has no query and is always materialized.
+        /// Mapped form of <see cref="GetBySearchQuery{T}(IQueryable{T}, PagedRequest, bool)"/>
+        /// Like every mapped method, Results is always filled and no query is returned; ReturnQuery/ReturnResults don't apply
         /// </summary>
         /// <typeparam name="T"></typeparam>
         /// <typeparam name="U"></typeparam>
         /// <param name="query"></param>
         /// <param name="pagedRequest"></param>
         /// <param name="applyPagination"></param>
-        /// <param name="returnQueryOnly"></param>
-        /// <param name="returnResultsOnly"></param>
         /// <returns></returns>
-        public async Task<PagedResult<U>> GetBySearchQuery<T, U>(IQueryable<T> query, PagedRequest<T, U> pagedRequest,
-            bool applyPagination = false, bool returnQueryOnly = false, bool returnResultsOnly = false) where T : class, new() where U : class, new()
+        public async Task<PagedResult<U>> GetBySearchQuery<T, U>(IQueryable<T> query, PagedRequest<T, U> pagedRequest, bool applyPagination = false) where T : class, new() where U : class, new()
         {
             var result = SortNarrowAndSearch(query, pagedRequest, applyPagination);
             return await Task.FromResult(result.TransformResult(pagedRequest, result.ResultQuery));

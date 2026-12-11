@@ -9,8 +9,13 @@ namespace ReFilter.Extensions
     {
         public static PagedResult<T> ApplyReturnOptions<T>(this PagedResult<T> pagedResult, PagedRequest pagedRequest) where T : class, new()
         {
-            pagedResult.Results = pagedRequest.ReturnResults ? pagedResult.ResultQuery.ToList() : new List<T>();
-            pagedResult.ResultQuery = pagedRequest.ReturnQuery ? pagedResult.ResultQuery : null;
+            return pagedResult.ApplyReturnOptions(pagedRequest.ReturnResults, pagedRequest.ReturnQuery);
+        }
+
+        public static PagedResult<T> ApplyReturnOptions<T>(this PagedResult<T> pagedResult, bool returnResults, bool returnQuery) where T : class, new()
+        {
+            pagedResult.Results = returnResults ? [.. pagedResult.ResultQuery] : [];
+            pagedResult.ResultQuery = returnQuery ? pagedResult.ResultQuery : null;
             return pagedResult;
         }
 
@@ -21,10 +26,9 @@ namespace ReFilter.Extensions
                 PageCount = pagedResult.PageCount,
                 PageIndex = pagedResult.PageIndex,
                 PageSize = pagedResult.PageSize,
-                RowCount = pagedResult.RowCount
+                RowCount = pagedResult.RowCount,
+                Results = mapFunction(pagedResult.Results ?? new List<T>())
             };
-
-            newPagedResult.Results = mapFunction(pagedResult.Results ?? new List<T>());
 
             return newPagedResult;
         }
@@ -36,10 +40,9 @@ namespace ReFilter.Extensions
                 PageCount = pagedResult.PageCount,
                 PageIndex = pagedResult.PageIndex,
                 PageSize = pagedResult.PageSize,
-                RowCount = pagedResult.RowCount
+                RowCount = pagedResult.RowCount,
+                Results = mapFunction(pagedResult.ResultQuery)
             };
-
-            newPagedResult.Results = mapFunction(pagedResult.ResultQuery);
 
             return newPagedResult;
         }
@@ -51,12 +54,11 @@ namespace ReFilter.Extensions
                 PageCount = pagedResult.PageCount,
                 PageIndex = pagedResult.PageIndex,
                 PageSize = pagedResult.PageSize,
-                RowCount = pagedResult.RowCount
+                RowCount = pagedResult.RowCount,
+                Results = pagedRequest.MappingFunction != null ?
+                    pagedRequest.MappingFunction([.. query])
+                    : pagedRequest.MappingProjection(query)
             };
-
-            newPagedResult.Results = pagedRequest.MappingFunction != null ?
-                pagedRequest.MappingFunction(query.ToList())
-                : pagedRequest.MappingProjection(query);
 
             return newPagedResult;
         }

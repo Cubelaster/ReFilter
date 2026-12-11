@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -162,7 +162,7 @@ namespace TestProject.Tests
         [Test]
         public async Task GetBySearchQuery_ReturnsMatchingRows()
         {
-            var request = new BasePagedRequest { PageSize = 10, SearchQuery = NameOneSearch };
+            var request = new PagedRequest { PageSize = 10, SearchQuery = NameOneSearch, ReturnResults = true };
 
             var result = await CreateActions().GetBySearchQuery(Schools, request);
 
@@ -174,7 +174,7 @@ namespace TestProject.Tests
         [Test]
         public async Task GetBySearchQuery_ApplyPagination_ReturnsRequestedPage()
         {
-            var request = new BasePagedRequest { PageIndex = 1, PageSize = 5, SearchQuery = NameOneSearch, PropertyFilterConfigs = SortById };
+            var request = new PagedRequest { PageIndex = 1, PageSize = 5, SearchQuery = NameOneSearch, PropertyFilterConfigs = SortById, ReturnResults = true };
 
             var result = await CreateActions().GetBySearchQuery(Schools, request, applyPagination: true);
 
@@ -187,7 +187,7 @@ namespace TestProject.Tests
         [Test]
         public async Task GetBySearchQuery_IgnoresWhereFilters()
         {
-            var request = new BasePagedRequest { PageSize = 10, SearchQuery = NameOneSearch, Where = JObject.Parse("{IsActive: true}") };
+            var request = new PagedRequest { PageSize = 10, SearchQuery = NameOneSearch, Where = JObject.Parse("{IsActive: true}") };
 
             var result = await CreateActions().GetBySearchQuery(Schools, request);
 
@@ -195,22 +195,22 @@ namespace TestProject.Tests
         }
 
         [Test]
-        public async Task GetBySearchQuery_ReturnQueryOnly_LeavesResultsEmpty()
+        public async Task GetBySearchQuery_DefaultFlags_ReturnQueryWithoutResults()
         {
-            var request = new BasePagedRequest { PageSize = 10, SearchQuery = NameOneSearch };
+            var request = new PagedRequest { PageSize = 10, SearchQuery = NameOneSearch };
 
-            var result = await CreateActions().GetBySearchQuery(Schools, request, returnQueryOnly: true);
+            var result = await CreateActions().GetBySearchQuery(Schools, request);
 
             Assert.That(result.Results, Is.Empty);
             Assert.That(result.ResultQuery.Count(), Is.EqualTo(NameOneIds.Length));
         }
 
         [Test]
-        public async Task GetBySearchQuery_ReturnResultsOnly_DropsQuery()
+        public async Task GetBySearchQuery_ResultsOnly_DropsQuery()
         {
-            var request = new BasePagedRequest { PageSize = 10, SearchQuery = NameOneSearch };
+            var request = new PagedRequest { PageSize = 10, SearchQuery = NameOneSearch, ReturnQuery = false, ReturnResults = true };
 
-            var result = await CreateActions().GetBySearchQuery(Schools, request, returnResultsOnly: true);
+            var result = await CreateActions().GetBySearchQuery(Schools, request);
 
             Assert.That(result.Results, Has.Count.EqualTo(NameOneIds.Length));
             Assert.That(result.ResultQuery, Is.Null);
@@ -219,7 +219,7 @@ namespace TestProject.Tests
         [Test]
         public async Task GetBySearchQuery_EmptyQuery_ReturnsEmptyResultWithPaging()
         {
-            var request = new BasePagedRequest { PageIndex = 2, PageSize = 10, SearchQuery = NameOneSearch };
+            var request = new PagedRequest { PageIndex = 2, PageSize = 10, SearchQuery = NameOneSearch, ReturnResults = true };
 
             var result = await CreateActions().GetBySearchQuery(new List<School>().AsQueryable(), request, applyPagination: true);
 
