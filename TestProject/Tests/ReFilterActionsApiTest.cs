@@ -9,6 +9,7 @@ using ReFilter.Models;
 using ReFilter.ReFilterActions;
 using ReFilter.ReFilterBuilder;
 using ReFilter.ReFilterTypeMatcher;
+using ReFilter.ReSearchBuilder;
 using TestProject.Mappers;
 using TestProject.Models;
 using TestProject.RequiredImplementations;
@@ -246,11 +247,13 @@ namespace TestProject.Tests
 
         #region Edge cases
 
-        // Consumer config builder that maps nothing: GetMatchingType returns null for every type
+        // Consumer config builder that maps no filter types: GetMatchingType returns null for every type
+        // School.Country is HasSpecialSearch, so search still needs the search builder
         private class NoMappingConfigBuilder : IReFilterConfigBuilder
         {
             public Type GetMatchingType<T>() where T : class, new() => null;
             public IReFilterBuilder<T> GetMatchingFilterBuilder<T>() where T : class, new() => null;
+            public IReSearchBuilder<T> GetMatchingSearchBuilder<T>() where T : class, new() => new ReFilterConfigBuilder().GetMatchingSearchBuilder<T>();
         }
 
         [Test]

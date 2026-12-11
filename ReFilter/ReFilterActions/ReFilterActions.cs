@@ -120,11 +120,7 @@ namespace ReFilter.ReFilterActions
         private PagedResult<T> SortNarrowAndCount<T>(IQueryable<T> query, BasePagedRequest pagedRequest,
             Func<IQueryable<T>, IQueryable<T>> narrow, bool applyPagination) where T : class, new()
         {
-            if (pagedRequest.PropertyFilterConfigs != null
-                && pagedRequest.PropertyFilterConfigs.Any(pfc => pfc.SortDirection.HasValue))
-            {
-                query = SortObject(query, pagedRequest.PropertyFilterConfigs, pagedRequest.Where);
-            }
+            query = SortObject(query, pagedRequest.PropertyFilterConfigs, pagedRequest.Where);
 
             query = narrow(query);
 
@@ -220,12 +216,15 @@ namespace ReFilter.ReFilterActions
             var predicate = PredicateBuilder.New<T>(true);
 
             var filterObjectType = reFilterTypeMatcher.GetMatchingType<T>();
-            var filterObject = MergeFilterObject(request.Where, request.PropertyFilterConfigs ?? new List<PropertyFilterConfig>(), filterObjectType);
+            var filterObject = MergeFilterObject<T>(request.Where, request.PropertyFilterConfigs ?? new List<PropertyFilterConfig>(), filterObjectType);
 
             var filterValues = filterObject?.GetObjectPropertiesWithValue() ?? new Dictionary<string, object>();
-            var specialFilterProperties = filterObjectType.GetSpecialFilterProperties();
+            // The filter type finds HasSpecialFilter/Ignore properties and is what Where/PFC values are deserialized into.
+            // No filter type means no special properties; it is only an error once there are values to deserialize (MergeFilterObject throws),
+            // so emptiness-only and search-only requests work without one.
+            var specialFilterProperties = filterObjectType?.GetSpecialFilterProperties() ?? new List<PropertyInfo>();
 
-            var propertiesToIgnore = filterObjectType.GetPropertiesToIgnore();
+            var propertiesToIgnore = filterObjectType?.GetPropertiesToIgnore() ?? new List<PropertyInfo>();
 
             var filterPfcs = request.PropertyFilterConfigs?
                 .Where(pfc => pfc.Value is not null || pfc.IsEmptinessFilter())
@@ -316,9 +315,11 @@ namespace ReFilter.ReFilterActions
                 // Special properties: matched by exact name or sub-property prefix (e.g. "Country.Alpha2Code" routes to "Country" builder)
                 if (filterKeys.Any(fk => specialFilterProperties.Any(sfp => sfp.Name == fk || fk.StartsWith(sfp.Name + "."))))
                 {
-                    var filterBuilder = reFilterTypeMatcher.GetMatchingFilterBuilder<T>();
+                    var filterBuilder = reFilterTypeMatcher.GetMatchingFilterBuilder<T>()
+                        ?? throw new InvalidOperationException(
+                            $"{filterObjectType.Name} has HasSpecialFilter properties but {nameof(IReFilterConfigBuilder.GetMatchingFilterBuilder)} returned no filter builder for {typeof(T).Name}.");
                     var specialPfcs = request.PropertyFilterConfigs?.ToList() ?? new List<PropertyFilterConfig>();
-                    var specialPredicates = filterBuilder.BuildPredicates(filterObject as IReFilterRequest, specialPfcs, query);
+                    var specialPredicates = RequireNoNulls(filterBuilder.BuildPredicates(filterObject as IReFilterRequest, specialPfcs, query), filterBuilder);
 
                     specialPredicates.ForEach(specialPredicate =>
                     {
@@ -336,7 +337,7 @@ namespace ReFilter.ReFilterActions
 
             if (!string.IsNullOrEmpty(request.SearchQuery))
             {
-                var searchPredicate = SearchObject<T>(request);
+                var searchPredicate = SearchObject(request, query);
 
                 if (request.PredicateOperator == PredicateOperator.And)
                 {
@@ -375,9 +376,11 @@ namespace ReFilter.ReFilterActions
         /// </summary>
         /// <param name="whereJObject">Request Where; may be null</param>
         /// <param name="pfcs">Request PFCs; only those with a Value are used</param>
-        /// <param name="filterObjectType">Filter request type to deserialize into</param>
+        /// <typeparam name="T">Entity type; only named in the error when filterObjectType is missing</typeparam>
+        /// <param name="filterObjectType">Filter request type to deserialize into; may be null only when there are no values</param>
         /// <returns>Filter request object, or null when neither Where nor PFC values gave anything</returns>
-        private object MergeFilterObject(JObject whereJObject, List<PropertyFilterConfig> pfcs, Type filterObjectType)
+        /// <exception cref="InvalidOperationException">There are values but no filter type to deserialize them into</exception>
+        private object MergeFilterObject<T>(JObject whereJObject, List<PropertyFilterConfig> pfcs, Type filterObjectType)
         {
             var merged = new JObject();
 
@@ -399,7 +402,32 @@ namespace ReFilter.ReFilterActions
             if (whereJObject != null)
                 merged.Merge(whereJObject, new JsonMergeSettings { MergeArrayHandling = MergeArrayHandling.Replace });
 
-            return merged.HasValues ? merged.ToObject(filterObjectType, Serializer) : null;
+            if (!merged.HasValues)
+                return null;
+
+            if (filterObjectType is null)
+                throw new InvalidOperationException(
+                    $"The request has Where/PropertyFilterConfig values but {nameof(IReFilterConfigBuilder.GetMatchingType)} returned no filter type for {typeof(T).Name}.");
+
+            return merged.ToObject(filterObjectType, Serializer);
+        }
+
+        /// <summary>
+        /// Custom filter and search builders must return a list without null items; null is never treated as "no conditions"
+        /// </summary>
+        /// <param name="predicates">What the builder returned</param>
+        /// <param name="builder">The builder, named in the error</param>
+        /// <returns>predicates, unchanged</returns>
+        /// <exception cref="InvalidOperationException">The list or one of its items is null</exception>
+        private static List<Expression<Func<T, bool>>> RequireNoNulls<T>(List<Expression<Func<T, bool>>> predicates, object builder)
+        {
+            if (predicates is null || predicates.Any(p => p is null))
+            {
+                throw new InvalidOperationException(
+                    $"{builder.GetType().Name}.BuildPredicates returned null or a null predicate. Return an empty list for no conditions, or e => false to match nothing.");
+            }
+
+            return predicates;
         }
 
         #endregion Filtering
@@ -455,7 +483,7 @@ namespace ReFilter.ReFilterActions
 
         /// <summary>
         /// Applies SearchQuery on to query
-        /// Query form of <see cref="SearchObject{T}(BasePagedRequest)"/>
+        /// Query form of <see cref="SearchObject{T}(BasePagedRequest, IQueryable{T})"/>
         /// </summary>
         /// <typeparam name="T">Entity type</typeparam>
         /// <param name="query">Query to search</param>
@@ -463,17 +491,20 @@ namespace ReFilter.ReFilterActions
         /// <returns>Searched query, or query unchanged when SearchQuery is empty</returns>
         public IQueryable<T> SearchObject<T>(IQueryable<T> query, BasePagedRequest request) where T : class, new()
         {
-            return string.IsNullOrEmpty(request.SearchQuery) ? query : query.Where(SearchObject<T>(request));
+            return string.IsNullOrEmpty(request.SearchQuery) ? query : query.Where(SearchObject(request, query));
         }
 
         /// <summary>
         /// Builds the search predicate: SearchQuery matched against every searchable property of T, combined with OR
-        /// Searchable properties come from GetSearchableProperties (ReFilterProperty UsedForSearchQuery)
+        /// Searchable properties come from the ReFilterProperty attribute on T (UsedForSearchQuery):
+        /// regular ones get a Contains match, HasSpecialSearch ones go to the IReSearchBuilder from GetMatchingSearchBuilder
         /// </summary>
         /// <typeparam name="T">Entity type</typeparam>
-        /// <param name="request">Request carrying SearchQuery</param>
-        /// <returns>Predicate; true (all rows) when SearchQuery is empty or T has no searchable properties</returns>
-        public Expression<Func<T, bool>> SearchObject<T>(BasePagedRequest request) where T : class, new()
+        /// <param name="request">Request carrying SearchQuery; its PFCs are passed to the custom search builder</param>
+        /// <param name="query">Passed on to the custom search builder; not searched here</param>
+        /// <returns>Predicate; true (all rows) when SearchQuery is empty or nothing produced a search predicate</returns>
+        /// <exception cref="InvalidOperationException">T has HasSpecialSearch properties but no search builder is configured</exception>
+        public Expression<Func<T, bool>> SearchObject<T>(BasePagedRequest request, IQueryable<T> query = null) where T : class, new()
         {
             var predicate = PredicateBuilder.New<T>(true);
 
@@ -493,6 +524,18 @@ namespace ReFilter.ReFilterActions
                         searchExpressions.ForEach(searchExpression => predicate.Or(searchExpression));
                     }
                 }
+
+                if (typeof(T).GetSpecialSearchProperties().Any())
+                {
+                    var searchBuilder = reFilterTypeMatcher.GetMatchingSearchBuilder<T>()
+                        ?? throw new InvalidOperationException(
+                            $"{typeof(T).Name} has HasSpecialSearch properties but {nameof(IReFilterConfigBuilder.GetMatchingSearchBuilder)} returned no search builder for it.");
+
+                    var specialPredicates = RequireNoNulls(searchBuilder.BuildPredicates(request.SearchQuery,
+                        request.PropertyFilterConfigs ?? new List<PropertyFilterConfig>(), query), searchBuilder);
+
+                    specialPredicates.ForEach(specialPredicate => predicate.Or(specialPredicate));
+                }
             }
 
             return predicate;
@@ -503,6 +546,22 @@ namespace ReFilter.ReFilterActions
         #region Sorts
 
         /// <summary>
+        /// Sorts by a HasSpecialSort property through the custom IReSortBuilder for T
+        /// </summary>
+        /// <exception cref="InvalidOperationException">No sort builder is configured for T, or it returned null</exception>
+        private IOrderedQueryable<T> BuildSpecialSort<T>(Type sortObjectType, IQueryable<T> query, PropertyFilterConfig sort,
+            List<PropertyFilterConfig> sorts, IReFilterRequest filterRequest, bool isFirst) where T : class, new()
+        {
+            var sortBuilder = reSortConfigBuilder.GetMatchingSortBuilder<T>()
+                ?? throw new InvalidOperationException(
+                    $"{sortObjectType.Name} has HasSpecialSort properties but {nameof(IReSortConfigBuilder.GetMatchingSortBuilder)} returned no sort builder for {typeof(T).Name}.");
+
+            return sortBuilder.BuildSortedQuery(query, sort, sorts, filterRequest, isFirst)
+                ?? throw new InvalidOperationException(
+                    $"{sortBuilder.GetType().Name}.{nameof(ReSortBuilder.IReSortBuilder<T>.BuildSortedQuery)} returned null for '{sort.PropertyName}'.");
+        }
+
+        /// <summary>
         /// Calls a Queryable ordering method by name on a property given by name
         /// Used for both first and subsequent sorts: methodName picks OrderBy/OrderByDescending or ThenBy/ThenByDescending
         /// </summary>
@@ -511,11 +570,22 @@ namespace ReFilter.ReFilterActions
         /// <param name="propertyName">Top-level property of T to sort by</param>
         /// <param name="methodName">Queryable method name, from SortDirection.GetOrderByNames</param>
         /// <returns>Ordered query</returns>
+        /// <exception cref="InvalidOperationException">T has no property named propertyName</exception>
         private IOrderedQueryable<T> OrderBy<T>(IQueryable<T> source, string propertyName, string methodName) where T : class, new()
         {
             // LAMBDA: x => x.[PropertyName]
             var parameter = Expression.Parameter(typeof(T), "x");
-            Expression property = Expression.Property(parameter, propertyName);
+            Expression property;
+            try
+            {
+                // Expression.Property's own lookup (it falls back to a case-insensitive match) is kept as is
+                property = Expression.Property(parameter, propertyName);
+            }
+            catch (ArgumentException exception)
+            {
+                throw new InvalidOperationException(
+                    $"Sort property '{propertyName}' was not found on {typeof(T).Name}. Dotted names (\"Country.Name\") only work on HasSpecialSort properties.", exception);
+            }
             var lambda = Expression.Lambda(property, parameter);
 
             // REFLECTION: source.OrderBy(x => x.Property)
@@ -532,11 +602,20 @@ namespace ReFilter.ReFilterActions
         /// </summary>
         /// <typeparam name="T">Entity type</typeparam>
         /// <param name="query">Query to sort</param>
-        /// <param name="propertyFilterConfigs">PFCs; at least one must have a SortDirection</param>
+        /// <param name="propertyFilterConfigs">PFCs; only those with a SortDirection sort. May be null</param>
         /// <param name="where">Request Where; merged with PFC values into the filter request passed to custom sort builders</param>
-        /// <returns>Sorted query</returns>
+        /// <returns>Sorted query, or query unchanged when no PFC has a SortDirection</returns>
         public IQueryable<T> SortObject<T>(IQueryable<T> query, List<PropertyFilterConfig> propertyFilterConfigs, JObject where = null) where T : class, new()
         {
+            var realSorts = propertyFilterConfigs?
+                .Where(pfc => pfc.SortDirection.HasValue)
+                .ToList() ?? new List<PropertyFilterConfig>();
+
+            if (realSorts.Count == 0)
+            {
+                return query;
+            }
+
             // Built lazily - only special sorts need it, and types without them shouldn't require a filter type match.
             // Built the same way as in FilterObject so sort and filter builders see the same object.
             IReFilterRequest filterRequest = null;
@@ -545,19 +624,16 @@ namespace ReFilter.ReFilterActions
             {
                 if (!filterRequestBuilt)
                 {
-                    filterRequest = MergeFilterObject(where, propertyFilterConfigs ?? new List<PropertyFilterConfig>(),
+                    filterRequest = MergeFilterObject<T>(where, propertyFilterConfigs ?? new List<PropertyFilterConfig>(),
                         reFilterTypeMatcher.GetMatchingType<T>()) as IReFilterRequest;
                     filterRequestBuilt = true;
                 }
                 return filterRequest;
             }
 
+            // The sort type is only used to find HasSpecialSort properties: no sort type means no special sorts, plain sorts still work
             var sortObjectType = reSortConfigBuilder.GetMatchingType<T>();
-            var specialSortProperties = sortObjectType.GetSpecialSortProperties();
-
-            var realSorts = propertyFilterConfigs
-                .Where(pfc => pfc.SortDirection.HasValue)
-                .ToList();
+            var specialSortProperties = sortObjectType?.GetSpecialSortProperties() ?? new List<PropertyInfo>();
 
             var firstSort = realSorts.First();
 
@@ -566,8 +642,7 @@ namespace ReFilter.ReFilterActions
 
             if (specialSortProperties.Any(ssp => ssp.Name.Equals(firstSort.PropertyName) || firstSort.PropertyName.StartsWith(ssp.Name + ".")))
             {
-                var sortBuilder = reSortConfigBuilder.GetMatchingSortBuilder<T>();
-                orderedQuery = sortBuilder.BuildSortedQuery(query, firstSort, realSorts, GetFilterRequest(), true);
+                orderedQuery = BuildSpecialSort(sortObjectType, query, firstSort, realSorts, GetFilterRequest(), isFirst: true);
             }
             else
             {
@@ -579,8 +654,7 @@ namespace ReFilter.ReFilterActions
             {
                 if (specialSortProperties.Any(ssp => ssp.Name.Equals(sort.PropertyName) || sort.PropertyName.StartsWith(ssp.Name + ".")))
                 {
-                    var sortBuilder = reSortConfigBuilder.GetMatchingSortBuilder<T>();
-                    orderedQuery = sortBuilder.BuildSortedQuery(orderedQuery, sort, realSorts, GetFilterRequest());
+                    orderedQuery = BuildSpecialSort(sortObjectType, orderedQuery, sort, realSorts, GetFilterRequest(), isFirst: false);
                 }
                 else
                 {

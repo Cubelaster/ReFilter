@@ -49,6 +49,12 @@ namespace ReFilter.Extensions
 
         public static PagedResult<U> TransformResult<U, T>(this PagedResult<T> pagedResult, PagedRequest<T, U> pagedRequest, IQueryable<T> query) where T : class, new() where U : class, new()
         {
+            if (pagedRequest.MappingFunction is null && pagedRequest.MappingProjection is null)
+            {
+                throw new InvalidOperationException(
+                    $"PagedRequest<{typeof(T).Name}, {typeof(U).Name}> has neither MappingFunction nor MappingProjection set; set one of them to map the results.");
+            }
+
             var newPagedResult = new PagedResult<U>
             {
                 PageCount = pagedResult.PageCount,
